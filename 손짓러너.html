@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>손짓 러너</title>
+<!--
+  손짓 러너: 티처블 머신에서 만든 AI로 조종하는 수업용 게임
+
+  이 게임은 세 부분으로 되어 있어요.
+    ① 눈   : 노트북 카메라가 손을 찍어요
+    ② 두뇌 : 학생이 만든 AI가 "손바닥 92%"처럼 대답해요
+    ③ 몸   : 그 대답을 보고 화면 속 로봇이 점프하거나 숙여요
+  아래 <script> 안에 같은 번호로 표시해 두었어요.
+
+  바꿔 보고 싶다면: ③번 맨 위의 숫자(판 길이, 점프 힘 등)부터 고쳐 보세요.
+-->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jua@5.3.1/index.css">
+<style>
+  :root{
+    --paper:#EEF3FC; --card:#fff; --ink:#17254F; --muted:#56628A; --soft:#DCE5F6;
+    --jump:#0B7F72; --duck:#6444D9; --mark:#FFC928; --miss:#C63D27;
+    --body:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+    --display:Jua,Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);line-height:1.5;word-break:keep-all}
+  h1,h2,.display{font-family:var(--display);font-weight:400;line-height:1.2}
+  p{margin:0 0 10px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:1320px;margin:0 auto;padding:10px 20px}
+  header h1{margin:0;font-size:30px}
+  header p{margin:0;color:var(--muted);font-size:14px}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-areas:"stage ai" "board ai";grid-template-rows:auto 1fr;gap:16px;align-items:start;max-width:1320px;margin:0 auto;padding:0 20px 32px}
+
+  button,.filebtn{font:inherit;font-weight:700;color:var(--ink);background:var(--card);border:2px solid var(--ink);border-radius:10px;padding:8px 14px;cursor:pointer;white-space:nowrap}
+  button.primary{background:var(--mark);box-shadow:0 3px 0 var(--ink)}
+  button.primary:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  :focus-visible,.filebtn:focus-within{outline:3px solid var(--duck);outline-offset:2px}
+  input[type=text],select{font:inherit;color:var(--ink);background:#fff;border:2px solid var(--ink);border-radius:10px;padding:8px 10px;width:100%;min-width:0}
+
+  .stage{grid-area:stage;position:relative;border:2px solid var(--ink);border-radius:14px;overflow:hidden;background:#F7FAFF}
+  #game{display:block;width:100%;height:auto;aspect-ratio:960/460}
+  .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:12px;pointer-events:none}
+  .overlay[data-side=right]{justify-content:flex-end}
+  .overlay[data-side=top]{align-items:flex-start;padding-top:24px}
+  .panel{pointer-events:auto;background:var(--card);border:2px solid var(--ink);border-radius:14px;box-shadow:0 5px 0 rgba(23,37,79,.18);padding:16px 20px;width:min(540px,100%);max-height:100%;overflow:auto}
+  .overlay[data-side=right] .panel{width:min(430px,55%)}
+  .panel h2{margin:0 0 8px;font-size:24px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .row input[type=text]{flex:1 1 220px}
+  .msg{min-height:1.5em;margin:8px 0;font-size:14px;color:var(--muted)}
+  .msg.bad{color:var(--miss);font-weight:700}
+  .sr-only{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+  .small{font-size:13px;color:var(--muted)}
+  #stopBtn{position:absolute;right:10px;bottom:10px;font-size:13px;padding:4px 10px}
+
+  .score{font-size:52px;margin:0}
+  .score small{font-size:20px;color:var(--muted)}
+  .chip{display:inline-block;border-radius:999px;padding:3px 12px;color:#fff;font-weight:700;font-size:14px}
+  .chip.jump{background:var(--jump)} .chip.duck{background:var(--duck)}
+  .causes{margin:10px 0;font-size:14px}
+  .causes div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--soft);padding:3px 0}
+  .causes dt{margin:0} .causes dd{margin:0;font-weight:700;white-space:nowrap}
+  .next{background:#FFF4CC;border-radius:10px;padding:8px 12px;font-size:14px}
+
+  .ai{grid-area:ai;background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:14px}
+  .ai h2{margin:0 0 8px;font-size:20px}
+  .cam{width:200px;height:200px;margin:0 auto;border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:var(--soft);display:flex;align-items:center;justify-content:center;text-align:center;font-size:13px;color:var(--muted)}
+  .cam canvas{width:100%!important;height:100%!important;display:block}
+  .now{margin:8px 0;text-align:center;font-family:var(--display);font-size:24px;border-radius:10px;background:var(--soft);padding:2px}
+  .now[data-a=jump]{background:var(--jump);color:#fff}
+  .now[data-a=duck]{background:var(--duck);color:#fff}
+  .bar{margin-bottom:6px;font-size:13px}
+  .bar-top{display:flex;justify-content:space-between;gap:8px}
+  .bar-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar-pct{font-variant-numeric:tabular-nums;font-weight:700}
+  .track{position:relative;height:14px;background:var(--soft);border-radius:4px}
+  .fill{height:100%;width:0;background:#8792B5;border-radius:4px}
+  .bar[data-kind=jump] .fill{background:var(--jump)}
+  .bar[data-kind=duck] .fill{background:var(--duck)}
+  .line{position:absolute;top:-3px;bottom:-3px;width:4px;margin-left:-2px;background:var(--mark);border:1px solid var(--ink)}
+  .th{display:flex;justify-content:space-between;font-weight:700;margin-top:10px}
+  #th{width:100%;accent-color:var(--ink)}
+  .map{display:grid;gap:6px;margin-top:8px}
+  .map label{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;font-size:14px;font-weight:700}
+  .map select{padding:4px 8px}
+  .warn{margin:8px 0 0;font-size:13px;color:var(--miss);font-weight:700}
+
+  .board{grid-area:board}
+  .board-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .board h2{margin:0;font-size:22px}
+  .board table{width:100%;border-collapse:collapse;background:var(--card);font-size:14px}
+  .board th,.board td{border-bottom:1px solid var(--soft);padding:6px 8px;text-align:left;font-variant-numeric:tabular-nums}
+  .board th{border-bottom:2px solid var(--ink)}
+
+  dialog{border:2px solid var(--ink);border-radius:14px;color:var(--ink);max-width:560px;width:calc(100% - 32px);padding:20px 24px}
+  dialog::backdrop{background:rgba(23,37,79,.45)}
+  dialog li{margin-bottom:6px}
+
+  @media (max-width:900px){ main{grid-template-columns:minmax(0,1fr);grid-template-areas:"stage" "ai" "board";grid-template-rows:auto} }
+  @media (max-width:1100px){
+    .overlay{position:static;padding:8px}
+    .overlay[data-side=right] .panel{width:100%}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>손짓 러너</h1>
+    <p>내가 학습시킨 AI로 로봇을 조종해요</p>
+  </div>
+  <button type="button" id="helpBtn">AI 모델 만드는 법</button>
+</header>
+
+<main>
+    <div class="stage">
+      <canvas id="game" width="960" height="460" role="img" aria-label="로봇이 장애물을 피해 달리는 게임 화면"></canvas>
+      <button type="button" id="stopBtn" hidden>그만하기 (Esc)</button>
+
+      <div class="overlay" id="overlay">
+        <section class="panel" id="p-connect">
+          <h2>내 AI를 게임에 연결하기</h2>
+          <p>티처블 머신에서 만든 <b>이미지 모델의 공유 링크</b>를 붙여넣으세요.</p>
+          <form id="urlForm" class="row">
+            <input type="text" id="url" inputmode="url" autocomplete="off" aria-label="모델 공유 링크" placeholder="https://teachablemachine.withgoogle.com/models/...">
+            <button type="submit" class="primary" id="connectBtn">연결하기</button>
+          </form>
+          <p class="msg" id="msg" role="status"></p>
+          <div class="row">
+            <label class="filebtn">내려받은 모델 파일 열기<input type="file" id="files" class="sr-only" multiple accept=".json,.bin,.zip"></label>
+            <button type="button" id="keyBtn">모델 없이 키보드로 연습</button>
+          </div>
+        </section>
+
+        <section class="panel" id="p-ready" hidden>
+          <h2 id="readyTitle">연결됐어요</h2>
+          <p id="readyHow"></p>
+          <p class="small" id="readyCourse"></p>
+          <div class="row">
+            <input type="text" id="name" maxlength="12" placeholder="조 이름 또는 이름" aria-label="조 이름 또는 이름">
+            <button type="button" class="primary" id="startBtn">60초 도전 시작</button>
+          </div>
+          <p style="margin:10px 0 0"><button type="button" id="otherBtn" class="small">다른 모델 연결</button></p>
+        </section>
+
+        <section class="panel" id="p-result" hidden>
+          <h2 id="rTitle">결과</h2>
+          <p class="score display"><span id="rOk">0</span> <small>/ <span id="rAll">0</span>개 통과</small></p>
+          <p><span class="chip jump" id="rJump"></span> <span class="chip duck" id="rDuck"></span></p>
+          <dl class="causes" id="rCauses"></dl>
+          <p class="next" id="rNext"></p>
+          <div class="row">
+            <button type="button" class="primary" id="againBtn">한 번 더</button>
+            <button type="button" id="backBtn">이름 바꾸기</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+  <aside class="ai">
+    <h2>AI가 지금 보는 것</h2>
+    <div class="cam" id="camBox">모델을 연결하면<br>카메라가 켜져요</div>
+    <div class="now" id="now" data-a="run">대기 중</div>
+    <div id="bars"></div>
+    <label class="th" for="th">합격선 <output id="thOut">80%</output></label>
+    <input type="range" id="th" min="50" max="99" value="80">
+    <p class="small">막대가 노란 선을 넘어야 로봇이 움직여요.</p>
+    <div class="map" id="map" hidden>
+      <label>점프 <select id="selJump"></select></label>
+      <label>숙이기 <select id="selDuck"></select></label>
+    </div>
+    <p class="warn" id="warn" hidden></p>
+  </aside>
+
+    <section class="board">
+      <div class="board-head">
+        <h2>기록판</h2>
+        <button type="button" id="clearBtn">기록 지우기</button>
+      </div>
+      <p class="small">모든 도전에 똑같은 장애물이 나와요. 같은 문제로 겨뤄야 AI를 공정하게 비교할 수 있어요.</p>
+      <table>
+        <thead><tr><th>순위</th><th>이름</th><th>통과</th><th>점프</th><th>숙이기</th><th>합격선</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+</main>
+
+<dialog id="help">
+  <h2>AI 모델 만드는 법</h2>
+  <ol>
+    <li><a href="https://teachablemachine.withgoogle.com/train" target="_blank" rel="noopener">티처블 머신</a>에서 <b>Image Project</b> → <b>Standard image model</b>을 고릅니다.</li>
+    <li>클래스를 3개 만듭니다: <b>점프</b>(손바닥), <b>숙이기</b>(주먹), <b>기본</b>(손 없이 얼굴과 몸만)</li>
+    <li>클래스마다 웹캠으로 사진을 찍습니다. 거리와 각도를 바꿔 가며 100장쯤 찍어 보세요.</li>
+    <li><b>Train Model</b>을 누르고 기다립니다.</li>
+    <li><b>Export Model</b> → <b>Upload my model</b> → 나온 링크를 복사합니다.</li>
+    <li>이 게임에 링크를 붙여넣고 <b>연결하기</b>를 누릅니다.</li>
+  </ol>
+  <p>'기본' 클래스가 없으면 손을 안 들어도 로봇이 움직여요. AI는 "모르겠어요"라고 하지 않고 배운 것 중 하나를 꼭 고르거든요.</p>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+/* 게임이 기억해야 하는 것들 */
+const S = {
+  phase: 'connect',            // connect(연결) → ready(준비) → playing(도전) → result(결과)
+  mode: 'ai',                  // ai 또는 key(키보드 연습)
+  model: null, webcam: null,
+  labels: [], probs: [],       // 클래스 이름과, AI가 말한 확률
+  jumpIdx: 0, duckIdx: 1,      // 몇 번째 클래스가 점프 / 숙이기인지
+  threshold: 0.8,              // 합격선
+  action: 'run', lastCand: 'run',
+  history: [],                 // 최근 3초 동안 AI의 대답 (틀린 이유를 찾을 때 씀)
+  predictRun: 0,
+  time: 0, course: [], h: 0, v: 0, duck: false, keyDuck: false,
+  flash: 0, toast: null, misses: [], name: ''
+};
+
+/* ───────── ① 눈: 카메라 ───────── */
+async function startCamera() {
+  if (S.webcam) return;
+  const cam = new tmImage.Webcam(224, 224, true);   // true = 거울처럼 좌우 반전
+  await cam.setup({ facingMode: 'user' });
+  await cam.play();
+  cam.update();
+  S.webcam = cam;
+  $('camBox').replaceChildren(cam.canvas);
+}
+
+/* ───────── ② 두뇌: 학생이 만든 AI ───────── */
+class Friendly extends Error {}
+
+function normalizeURL(raw) {
+  let s = raw.trim();
+  if (!s) throw new Friendly('모델 공유 링크를 붙여넣어 주세요.');
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+  if (/\/train(\/|$)/.test(s)) throw new Friendly('이건 만드는 화면의 주소예요. Export Model → Upload my model에서 나온 링크를 붙여넣어 주세요.');
+  s = s.replace(/[?#].*$/, '').replace(/(model|metadata)\.json$/i, '');
+  return s.endsWith('/') ? s : s + '/';
+}
+
+function checkInfo(info) {
+  if (!info || !Array.isArray(info.labels)) throw new Friendly('티처블 머신 모델이 아닌 것 같아요. 링크를 다시 복사해 주세요.');
+  if (info.packageName && !info.packageName.endsWith('/image')) throw new Friendly("이 게임은 'Image Project'로 만든 모델만 쓸 수 있어요.");
+  if (info.labels.length < 2) throw new Friendly('클래스가 2개 이상 있어야 해요.');
+}
+
+async function loadFromLink(raw) {
+  const base = normalizeURL(raw);
+  const res = await fetch(base + 'metadata.json');
+  if (!res.ok) throw new Friendly('그 주소에서 모델을 찾지 못했어요. 링크를 다시 복사해 주세요.');
+  const info = await res.json();
+  checkInfo(info);
+  return tmImage.load(base + 'model.json', info);
+}
+
+async function loadFromDisk(files) {
+  if (files.some((f) => /\.zip$/i.test(f.name))) throw new Friendly('zip 파일은 압축을 먼저 풀고, 안에 있는 파일 3개를 골라 주세요.');
+  const model = files.find((f) => f.name === 'model.json');
+  const weights = files.find((f) => f.name === 'weights.bin');
+  const meta = files.find((f) => f.name === 'metadata.json');
+  if (!model || !weights || !meta) throw new Friendly('model.json, weights.bin, metadata.json 파일 3개를 한꺼번에 골라 주세요.');
+  checkInfo(JSON.parse(await meta.text()));
+  return tmImage.loadFromFiles(model, weights, meta);
+}
+
+function explain(err) {
+  if (err instanceof Friendly) return err.message;
+  if (err.name === 'NotAllowedError') return "카메라가 막혀 있어요. 주소창의 카메라 아이콘에서 '허용'을 누르고 다시 연결해 주세요.";
+  if (err.name === 'NotFoundError') return '카메라를 찾지 못했어요. 카메라가 있는 컴퓨터에서 열어 주세요.';
+  if (err.name === 'NotReadableError') return '다른 프로그램이 카메라를 쓰고 있어요. 그 프로그램을 끄고 다시 연결해 주세요.';
+  return '모델을 불러오지 못했어요. 링크와 인터넷 연결을 확인해 주세요.';
+}
+
+function say(text, bad) {
+  $('msg').textContent = text;
+  $('msg').classList.toggle('bad', !!bad);
+}
+
+async function connect(loader) {
+  if (typeof tf === 'undefined' || typeof tmImage === 'undefined') {
+    say('AI 도구를 받아오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.', true);
+    return;
+  }
+  $('connectBtn').disabled = true;
+  say('AI를 불러오는 중이에요. 10초쯤 걸릴 수 있어요.');
+  try {
+    const model = await loader();
+    await startCamera();
+    useModel(model);
+    say('');
+  } catch (err) {
+    if (!(err instanceof Friendly)) console.error(err);
+    say(explain(err), true);
+  } finally {
+    $('connectBtn').disabled = false;
+  }
+}
+
+function useModel(model) {
+  if (S.model) { try { S.model.model.dispose(); } catch (e) { /* 이전 모델 정리 */ } }
+  S.model = model;
+  S.labels = model.getClassLabels();
+  S.probs = S.labels.map(() => 0);
+  S.history = [];
+  S.mode = 'ai';
+  S.action = S.lastCand = 'run';
+  guessRoles();
+  fillSelects();
+  goReady();
+  watch(++S.predictRun);
+}
+
+// 클래스 이름을 보고 어떤 것이 점프 / 숙이기인지 짐작해요 (오른쪽에서 바꿀 수 있어요)
+function guessRoles() {
+  const find = (re) => S.labels.findIndex((n) => re.test(n));
+  const idle = /기본|없음|배경|대기|none|background|neutral|idle/i;
+  const pick = (skip) => {
+    const i = S.labels.findIndex((n, k) => k !== skip && !idle.test(n));
+    return i >= 0 ? i : S.labels.findIndex((n, k) => k !== skip);
+  };
+  let j = find(/점프|jump|손바닥|보자기|^보$|palm/i);
+  let d = find(/숙|duck|주먹|바위|fist/i);
+  if (j < 0) j = pick(d);
+  if (d < 0 || d === j) d = pick(j);
+  S.jumpIdx = j;
+  S.duckIdx = d;
+}
+
+// AI에게 계속 "지금 뭐가 보여?" 하고 묻기 (1초에 최대 25번)
+async function watch(run) {
+  while (run === S.predictRun) {
+    try {
+      S.webcam.update();
+      const answer = await S.model.predict(S.webcam.canvas);
+      if (run !== S.predictRun) return;
+      hear(answer.map((a) => a.probability));
+    } catch (err) {
+      if (run !== S.predictRun) return;
+      console.error(err);
+      $('warn').textContent = 'AI가 멈췄어요. 새로고침한 뒤 다시 연결해 주세요.';
+      $('warn').hidden = false;
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 40));
+  }
+}
+
+// AI의 대답을 게임 명령으로 바꾸기
+function hear(probs) {
+  S.probs = probs;
+  const now = performance.now() / 1000;
+  S.history.push({ t: now, probs });
+  while (S.history.length && S.history[0].t < now - 3) S.history.shift();
+
+  const jp = probs[S.jumpIdx], dp = probs[S.duckIdx];
+  let cand = 'run';
+  if (jp >= S.threshold && jp >= dp) cand = 'jump';
+  else if (dp >= S.threshold) cand = 'duck';
+
+  if (cand === S.lastCand) setAction(cand);   // 두 번 연속 같아야 인정 (깜빡임 방지)
+  S.lastCand = cand;
+  renderBars();
+}
+
+function setAction(a) {
+  if (a === S.action) return;
+  S.action = a;
+  if (a === 'jump' && (S.phase === 'ready' || S.phase === 'playing')) jump();
+  renderNow();
+}
+
+/* 오른쪽 화면 */
+function renderNow() {
+  const el = $('now');
+  if (S.mode === 'key') { el.dataset.a = 'run'; el.textContent = '키보드 연습 중'; return; }
+  el.dataset.a = S.action;
+  el.textContent = S.action === 'jump' ? '점프' : S.action === 'duck' ? '숙이기' : '달리기';
+}
+
+function buildBars() {
+  $('bars').replaceChildren(...S.labels.map((name, i) => {
+    const kind = i === S.jumpIdx ? 'jump' : i === S.duckIdx ? 'duck' : 'run';
+    const row = document.createElement('div');
+    row.className = 'bar';
+    row.dataset.kind = kind;
+    row.innerHTML = '<div class="bar-top"><span class="bar-name"></span><span class="bar-pct"></span></div><div class="track"><div class="fill"></div><div class="line"></div></div>';
+    row.querySelector('.bar-name').textContent = name + (kind === 'jump' ? ' (점프)' : kind === 'duck' ? ' (숙이기)' : '');
+    return row;
+  }));
+  renderBars();
+}
+
+function renderBars() {
+  [...$('bars').children].forEach((row, i) => {
+    const p = S.probs[i] || 0;
+    row.querySelector('.fill').style.width = (p * 100) + '%';
+    row.querySelector('.bar-pct').textContent = Math.round(p * 100) + '%';
+    row.querySelector('.line').style.left = (S.threshold * 100) + '%';
+  });
+}
+
+function fillSelects() {
+  for (const [id, idx] of [['selJump', S.jumpIdx], ['selDuck', S.duckIdx]]) {
+    $(id).replaceChildren(...S.labels.map((n, i) => new Option(n, i)));
+    $(id).value = idx;
+  }
+  checkRoles();
+}
+
+function checkRoles() {
+  let text = '';
+  if (S.jumpIdx === S.duckIdx) text = '점프와 숙이기는 서로 다른 동작을 골라 주세요.';
+  else if (S.labels.length < 3) text = "클래스가 2개라서 손을 안 들어도 움직여요. '기본' 클래스를 하나 더 만들어 보세요.";
+  $('warn').textContent = text;
+  $('warn').hidden = !text;
+  $('startBtn').disabled = S.mode === 'ai' && S.jumpIdx === S.duckIdx;
+  buildBars();
+  writeHowTo();
+}
+
+/* ───────── ③ 몸: 게임 ───────── */
+const ROUND = 60;              // 한 판 길이(초)
+const GRAVITY = 1120;          // 떨어지는 힘
+const JUMP_SPEED = 560;        // 점프 힘
+const W = 960, H = 460, GROUND = 382, RX = 220;   // 화면 크기, 땅 높이, 로봇 위치
+const C = { ink: '#17254F', jump: '#0B7F72', duck: '#6444D9', mark: '#FFC928', miss: '#C63D27' };
+const FONT = 'Jua, Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+
+// t초까지 달린 거리. 뒤로 갈수록 조금씩 빨라져요
+const dist = (t) => t < 0 ? 230 * t : 230 * t + t * t;
+
+// 장애물 순서표. 같은 씨앗 숫자를 쓰기 때문에 언제나 똑같이 나와요
+function makeCourse() {
+  let seed = 20261225;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const list = [];
+  let t = 3.5, prev = '', streak = 0;
+  while (t <= ROUND - 2) {
+    let type = random() < 0.5 ? 'jump' : 'duck';
+    if (type === prev && streak >= 2) type = type === 'jump' ? 'duck' : 'jump';
+    streak = type === prev ? streak + 1 : 1;
+    prev = type;
+    list.push({ t, type, result: '' });
+    t += 2.6 - 0.8 * (t / ROUND) + random() * 0.5;
+  }
+  return list;
+}
+
+function jump() {
+  if (S.h === 0 && S.v === 0) S.v = JUMP_SPEED;
+}
+
+const obstacleX = (o) => RX + dist(o.t) - dist(S.time);
+const obstacleBox = (o, x) => o.type === 'jump' ? [x + 5, GROUND - 36, x + 35, GROUND] : [x + 4, 0, x + 42, GROUND - 42];
+const robotBox = () => S.duck ? [RX + 2, GROUND - 30, RX + 54, GROUND] : [RX + 8, GROUND - S.h - 62, RX + 40, GROUND - S.h - 2];
+const touches = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+// 시간이 dt초 흘렀을 때 바뀌는 것들
+function update(dt) {
+  const now = performance.now() / 1000;
+  const playing = S.phase === 'playing';
+  if (playing) S.time += dt;
+
+  const ducking = S.mode === 'ai' ? S.action === 'duck' : S.keyDuck;
+  if (S.h > 0 || S.v > 0) {
+    const g = ducking ? GRAVITY * 2 : GRAVITY;
+    S.h += S.v * dt - g * dt * dt / 2;
+    S.v -= g * dt;
+    if (S.h <= 0) { S.h = 0; S.v = 0; }
+  }
+  S.duck = ducking && S.h === 0 && S.v === 0;
+  S.flash = Math.max(0, S.flash - dt);
+  if (S.toast && (S.toast.left -= dt) <= 0) S.toast = null;
+  for (const m of S.misses) if (!m.cause && now >= m.at + 0.4) m.cause = findCause(m);
+
+  if (!playing || S.time < 0) return;
+  const me = robotBox();
+  for (const o of S.course) {
+    if (o.result) continue;
+    const x = obstacleX(o);
+    if (touches(me, obstacleBox(o, x))) { o.result = 'miss'; onMiss(o, now); }
+    else if (x + 44 < me[0]) o.result = 'ok';
+  }
+  if (S.time >= ROUND) finishRound();
+}
+
+function topClass() {
+  return S.probs.indexOf(Math.max(...S.probs));
+}
+
+function onMiss(o, now) {
+  S.flash = 0.35;
+  if (S.mode === 'key') { S.toast = { text: '앗, 부딪혔어요', left: 1 }; return; }
+  const top = topClass();
+  S.toast = { text: `AI가 본 것: ${S.labels[top]} ${Math.round(S.probs[top] * 100)}%`, left: 1.5 };
+  S.misses.push({ type: o.type, at: now, th: S.threshold, cause: '' });
+}
+
+// 왜 부딪혔을까? 부딪히기 전후의 AI 대답을 살펴봐요
+function findCause(m) {
+  const idx = m.type === 'jump' ? S.jumpIdx : S.duckIdx;
+  let best = 0;
+  for (const h of S.history) {
+    if (h.t >= m.at - 0.9 && h.t <= m.at + 0.4) best = Math.max(best, h.probs[idx]);
+  }
+  if (best >= m.th) return 'timing';        // AI는 알아봤는데 손이 빠르거나 늦음
+  return best >= 0.4 ? 'weak' : 'unseen';   // 애매하게 봄 / 아예 못 알아봄
+}
+
+/* 화면 전환 */
+function show(name) {
+  $('overlay').hidden = !name;
+  $('overlay').dataset.side = name === 'ready' ? 'right' : name === 'connect' ? 'top' : '';
+  for (const p of ['connect', 'ready', 'result']) $('p-' + p).hidden = p !== name;
+  $('stopBtn').hidden = !!name;
+  for (const id of ['th', 'selJump', 'selDuck']) $(id).disabled = !name;   // 도전 중에는 설정 잠금
+}
+
+function goConnect() {
+  S.phase = 'connect';
+  S.predictRun++;              // AI에게 묻기 멈춤
+  S.course = [];
+  S.time = 0;
+  show('connect');
+}
+
+function writeHowTo() {
+  const key = S.mode === 'key';
+  $('readyTitle').textContent = key ? '키보드 연습' : '연결됐어요';
+  $('readyHow').textContent = key
+    ? '스페이스 키로 점프하고, 아래 화살표를 누르는 동안 숙여요.'
+    : `'${S.labels[S.jumpIdx]}' 동작을 하면 점프, '${S.labels[S.duckIdx]}' 동작을 하는 동안 숙여요. 다시 점프하려면 손을 한 번 풀었다가 해야 해요. 지금 로봇이 따라 하는지 확인해 보세요.`;
+  $('readyCourse').textContent = `장애물 ${makeCourse().length}개가 나와요.` + (key ? ' 연습 기록은 남지 않아요.' : '');
+  $('name').hidden = key;
+  $('map').hidden = key;
+}
+
+function goReady() {
+  S.phase = 'ready';
+  S.course = [];
+  S.time = 0; S.h = 0; S.v = 0;
+  S.flash = 0; S.toast = null; S.misses = [];
+  writeHowTo();
+  renderNow();
+  show('ready');
+}
+
+function startRound() {
+  if (S.mode === 'ai' && (!S.model || S.jumpIdx === S.duckIdx)) return;
+  S.name = $('name').value.trim() || '이름 없는 조';
+  if (document.activeElement) document.activeElement.blur();
+  S.course = makeCourse();
+  S.time = -3;                 // 3초 카운트다운
+  S.h = 0; S.v = 0; S.keyDuck = false;
+  S.flash = 0; S.toast = null; S.misses = [];
+  S.phase = 'playing';
+  show(null);
+}
+
+function finishRound() {
+  S.phase = 'result';
+  S.toast = null; S.flash = 0;
+  for (const m of S.misses) m.cause = m.cause || findCause(m);
+  const tally = (type) => {
+    const list = S.course.filter((o) => o.type === type);
+    return [list.filter((o) => o.result === 'ok').length, list.length];
+  };
+  const [jOk, jAll] = tally('jump');
+  const [dOk, dAll] = tally('duck');
+  const ok = jOk + dOk, all = jAll + dAll;
+
+  $('rTitle').textContent = S.mode === 'key' ? '연습 결과' : `${S.name}의 결과`;
+  $('rOk').textContent = ok;
+  $('rAll').textContent = all;
+  $('rJump').textContent = `점프 ${jOk} / ${jAll}`;
+  $('rDuck').textContent = `숙이기 ${dOk} / ${dAll}`;
+
+  const n = { unseen: 0, weak: 0, timing: 0 };
+  for (const m of S.misses) n[m.cause]++;
+  const rows = [
+    ['AI가 그 손 모양을 못 알아봄', n.unseen],
+    ['AI가 애매하게 봄 (합격선에 못 미침)', n.weak],
+    ['AI는 알아봤는데 손이 빠르거나 늦음', n.timing]
+  ];
+  $('rCauses').replaceChildren(...(S.mode === 'ai' && S.misses.length ? rows : []).map(([label, count]) => {
+    const div = document.createElement('div');
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = label;
+    dd.textContent = count + '번';
+    div.append(dt, dd);
+    return div;
+  }));
+
+  let next;
+  if (S.mode === 'key') next = '이제 내 AI를 연결해 보세요. 키보드만큼 잘할 수 있을까요?';
+  else if (ok === all) next = '전부 통과! 이번엔 모델을 만들지 않은 친구가 해 보세요. 점수가 그대로일까요?';
+  else {
+    const worse = jOk / jAll <= dOk / dAll ? S.labels[S.jumpIdx] : S.labels[S.duckIdx];
+    if (n.unseen >= n.weak && n.unseen >= n.timing) next = `다음에 해 볼 것: '${worse}' 사진을 거리, 각도, 사람을 바꿔 가며 더 찍고 다시 학습시켜 보세요.`;
+    else if (n.weak >= n.timing) next = `다음에 해 볼 것: AI가 '${worse}'를 헷갈려 해요. 합격선을 낮췄을 때와 사진을 더 넣었을 때를 비교해 보세요.`;
+    else next = '다음에 해 볼 것: 장애물이 닿기 조금 전에 손을 내밀고, 점프할 땐 손을 내렸다가 다시 올려요.';
+  }
+  $('rNext').textContent = next;
+
+  if (S.mode === 'ai') addRecord({ name: S.name, ok, all, jOk, jAll, dOk, dAll, th: Math.round(S.threshold * 100), when: Date.now() });
+  show('result');
+}
+
+/* 기록판: 이 컴퓨터의 브라우저에 저장돼요 */
+const STORE = 'sonjit-runner-records';
+let records = [];
+try { records = JSON.parse(localStorage.getItem(STORE)) || []; } catch (e) { records = []; }
+
+function keep() {
+  try { localStorage.setItem(STORE, JSON.stringify(records)); } catch (e) { /* 저장이 안 되면 화면에만 */ }
+}
+
+function addRecord(r) {
+  records.push(r);
+  records.sort((a, b) => b.ok - a.ok || a.when - b.when);
+  records = records.slice(0, 20);
+  keep();
+  renderRecords();
+}
+
+function renderRecords() {
+  const cells = (values) => {
+    const tr = document.createElement('tr');
+    for (const v of values) {
+      const td = document.createElement('td');
+      td.textContent = v;
+      tr.append(td);
+    }
+    return tr;
+  };
+  if (!records.length) {
+    const tr = cells(['아직 기록이 없어요. 첫 도전을 해 보세요.']);
+    tr.firstChild.colSpan = 6;
+    $('rows').replaceChildren(tr);
+    return;
+  }
+  $('rows').replaceChildren(...records.map((r, i) =>
+    cells([i + 1, r.name, `${r.ok} / ${r.all}`, `${r.jOk} / ${r.jAll}`, `${r.dOk} / ${r.dAll}`, r.th + '%'])));
+}
+
+/* 그리기 */
+function box(x, y, w, h, r, fill) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.stroke();
+}
+function line(x1, y1, x2, y2) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+function dot(x, y, r, fill) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
+}
+// 글자가 담긴 둥근 이름표. align: 'left' | 'center' | 'right'
+function tag(x, y, text, color, align = 'center', size = 20) {
+  ctx.font = `${size}px ${FONT}`;
+  const w = ctx.measureText(text).width + 20;
+  const left = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
+  ctx.save();
+  ctx.lineWidth = 2; ctx.strokeStyle = C.ink;
+  box(left, y, w, size + 10, (size + 10) / 2, '#fff');
+  ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, left + w / 2, y + (size + 10) / 2 + 1);
+  ctx.restore();
+}
+
+function drawRobot() {
+  const hit = S.flash > 0;
+  const base = GROUND - S.h;
+  const eye = (x, y) => {
+    if (!hit) { dot(x, y, 3.5, C.mark); return; }
+    ctx.save(); ctx.strokeStyle = '#FF8C73'; ctx.lineWidth = 2.5;
+    line(x - 3, y - 3, x + 3, y + 3); line(x - 3, y + 3, x + 3, y - 3);
+    ctx.restore();
+  };
+  ctx.lineWidth = 3; ctx.strokeStyle = C.ink;
+  if (S.duck) {
+    line(RX + 10, base - 28, RX - 6, base - 35); dot(RX - 7, base - 36, 5, C.mark);
+    box(RX + 8, base - 8, 14, 8, 3, C.ink); box(RX + 34, base - 8, 14, 8, 3, C.ink);
+    box(RX + 2, base - 32, 52, 27, 12, '#fff');
+    box(RX + 14, base - 27, 34, 16, 6, C.ink);
+    eye(RX + 25, base - 19); eye(RX + 38, base - 19);
+  } else {
+    const step = S.phase === 'playing' && S.time >= 0 && S.h === 0 ? Math.floor(dist(S.time) / 24) % 2 : 0;
+    box(RX + 12, base - 14, 9, step ? 9 : 14, 4, C.ink);
+    box(RX + 27, base - 14, 9, step ? 14 : 9, 4, C.ink);
+    box(RX + 9, base - 34, 30, 22, 8, '#fff');
+    dot(RX + 24, base - 23, 4, C.mark);
+    line(RX + 24, base - 64, RX + 24, base - 72); dot(RX + 24, base - 75, 5, C.mark);
+    box(RX + 3, base - 64, 42, 32, 11, '#fff');
+    box(RX + 9, base - 58, 30, 20, 7, C.ink);
+    eye(RX + 18, base - 48); eye(RX + 30, base - 48);
+  }
+}
+
+function drawObstacle(o, x) {
+  ctx.lineWidth = 3; ctx.strokeStyle = C.ink;
+  if (o.type === 'jump') {                       // 땅의 버그 → 뛰어넘기
+    for (const dy of [-26, -17, -8]) { line(x + 8, GROUND + dy, x - 1, GROUND + dy + 5); line(x + 32, GROUND + dy, x + 41, GROUND + dy + 5); }
+    line(x + 14, GROUND - 34, x + 7, GROUND - 45); line(x + 26, GROUND - 34, x + 33, GROUND - 45);
+    ctx.beginPath(); ctx.ellipse(x + 20, GROUND - 20, 17, 18, 0, 0, Math.PI * 2);
+    ctx.fillStyle = C.jump; ctx.fill(); ctx.stroke();
+    dot(x + 14, GROUND - 26, 3.5, '#fff'); dot(x + 26, GROUND - 26, 3.5, '#fff');
+    line(x + 20, GROUND - 18, x + 20, GROUND - 3);
+    tag(x + 20, GROUND - 82, '점프', C.jump);
+  } else {                                       // 위에서 내려온 벽 → 숙이기
+    const bottom = GROUND - 42;
+    ctx.fillStyle = C.duck; ctx.fillRect(x, 0, 46, bottom);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(x, 0, 46, bottom); ctx.clip();
+    ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 10;
+    for (let y = 0; y < bottom + 60; y += 34) line(x - 8, y, x + 54, y - 50);
+    ctx.restore();
+    ctx.strokeRect(x, -4, 46, bottom + 4);
+    ctx.fillStyle = C.mark; ctx.fillRect(x, bottom - 9, 46, 9); ctx.strokeRect(x, bottom - 9, 46, 9);
+    tag(x + 23, bottom - 46, '숙여', C.duck);
+  }
+}
+
+function draw() {
+  const d = dist(S.time);
+  ctx.fillStyle = '#F7FAFF';
+  ctx.fillRect(0, 0, W, H);
+
+  // 모눈종이 배경
+  ctx.strokeStyle = '#DFE8F8'; ctx.lineWidth = 1;
+  const shift = (((d * 0.4) % 40) + 40) % 40;
+  ctx.beginPath();
+  for (let x = -shift; x <= W; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, GROUND); }
+  for (let y = GROUND - 40; y > 0; y -= 40) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+
+  // 땅 = 시간 눈금
+  ctx.fillStyle = '#E3EBFA'; ctx.fillRect(0, GROUND, W, H - GROUND);
+  ctx.fillStyle = C.ink; ctx.fillRect(0, GROUND, W, 3);
+  ctx.font = `16px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (let s = 0; s <= ROUND; s++) {
+    const x = RX + dist(s) - d;
+    if (x < -30 || x > W + 30) continue;
+    const big = s % 5 === 0;
+    ctx.fillStyle = C.ink;
+    ctx.fillRect(x - 1, GROUND + 3, 2, big ? 14 : 7);
+    if (big) ctx.fillText(s + '초', x, GROUND + 22);
+  }
+
+  for (const o of S.course) {
+    const x = obstacleX(o);
+    if (x > -60 && x < W + 10) drawObstacle(o, x);
+  }
+  drawRobot();
+
+  if (S.flash > 0 && !calm) { ctx.fillStyle = `rgba(198,61,39,${S.flash * 0.5})`; ctx.fillRect(0, 0, W, H); }
+
+  if (S.mode === 'ai' && S.webcam && (S.phase === 'ready' || S.phase === 'playing')) {
+    const color = S.action === 'jump' ? C.jump : S.action === 'duck' ? C.duck : C.ink;
+    ctx.drawImage(S.webcam.canvas, 16, 16, 124, 124);
+    ctx.lineWidth = 5; ctx.strokeStyle = color; ctx.strokeRect(16, 16, 124, 124);
+    const top = topClass();
+    tag(150, 16, `AI: ${S.labels[top]} ${Math.round(S.probs[top] * 100)}%`, color, 'left');
+    tag(150, 52, $('now').textContent, color, 'left');
+  }
+  if (S.phase === 'playing') {
+    tag(W - 16, 16, `남은 시간 ${Math.ceil(ROUND - Math.max(0, S.time))}초`, C.ink, 'right');
+    tag(W - 16, 52, `통과 ${S.course.filter((o) => o.result === 'ok').length}개`, C.ink, 'right');
+    if (S.time < 0) tag(W / 2, 130, String(Math.ceil(-S.time)), C.ink, 'center', 72);
+  }
+  if (S.toast) tag(RX + 24, GROUND - 150, S.toast.text, C.miss);
+}
+
+let lastFrame = performance.now();
+function frame(t) {
+  const dt = Math.min(0.05, Math.max(0, (t - lastFrame) / 1000));
+  lastFrame = t;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* 버튼과 키보드 */
+$('urlForm').addEventListener('submit', (e) => { e.preventDefault(); connect(() => loadFromLink($('url').value)); });
+$('files').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) connect(() => loadFromDisk(files));
+});
+$('keyBtn').addEventListener('click', () => {
+  S.mode = 'key';
+  S.predictRun++;
+  S.action = 'run';
+  S.labels = []; S.probs = [];
+  buildBars();
+  $('warn').hidden = true;
+  $('startBtn').disabled = false;
+  goReady();
+});
+$('startBtn').addEventListener('click', startRound);
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) startRound(); });
+$('otherBtn').addEventListener('click', goConnect);
+$('againBtn').addEventListener('click', startRound);
+$('backBtn').addEventListener('click', goReady);
+$('stopBtn').addEventListener('click', goReady);
+$('helpBtn').addEventListener('click', () => $('help').showModal());
+$('clearBtn').addEventListener('click', () => {
+  if (confirm('기록을 모두 지울까요?')) { records = []; keep(); renderRecords(); }
+});
+$('th').addEventListener('input', (e) => {
+  S.threshold = e.target.value / 100;
+  $('thOut').value = e.target.value + '%';
+  renderBars();
+});
+$('selJump').addEventListener('change', (e) => { S.jumpIdx = Number(e.target.value); checkRoles(); });
+$('selDuck').addEventListener('change', (e) => { S.duckIdx = Number(e.target.value); checkRoles(); });
+
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.phase === 'playing') { goReady(); return; }
+  if (S.mode !== 'key' || (S.phase !== 'playing' && S.phase !== 'ready')) return;
+  if (e.target.closest && e.target.closest('input, select, button, dialog')) return;
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); if (!e.repeat) jump(); }
+  if (e.code === 'ArrowDown') { e.preventDefault(); S.keyDuck = true; }
+});
+addEventListener('keyup', (e) => { if (e.code === 'ArrowDown') S.keyDuck = false; });
+
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * dpr;
+canvas.height = H * dpr;
+ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+if (document.fonts) document.fonts.load('20px Jua', '점프 숙여 남은 시간 초').catch(() => {});
+renderRecords();
+show('connect');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
